@@ -1,0 +1,90 @@
+name: CI/CD for Psodo Backend
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run tests with Docker Compose
+        run: |
+          docker compose -f docker-compose.test.yml up --build --exit-code-from test
+
+      - name: Display test logs
+        if: always()
+        run: |
+          docker logs mcp-test || true
+
+      - name: Debug coverage output
+        if: always()
+        run: |
+          ls -R htmlcov || echo "No coverage report found"
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: htmlcov
+          path: htmlcov/
+
+      - name: Skip deploy on PR
+        if: github.event_name == 'pull_request'
+        run: echo "Skipping deployment for PR"
+
+      - name: Configure AWS credentials
+        if: github.event_name == 'push'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-southeast-2
+
+      - name: Login to ECR
+        if: github.event_name == 'push'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image
+        if: github.event_name == 'push'
+        run: |
+          IMAGE_URI=${{ secrets.ECR_REPO_URI }}
+          TAG=${{ github.sha }}
+          docker build -f Dockerfile.backend -t $IMAGE_URI:$TAG -t $IMAGE_URI:latest .
+          docker push $IMAGE_URI:$TAG
+          docker push $IMAGE_URI:latest
+          echo "IMAGE_URI=$IMAGE_URI:$TAG" >> $GITHUB_ENV
+
+      - name: Deploy to ECS
+        if: github.event_name == 'push'
+        run: |
+          TASK_DEF=$(aws ecs describe-task-definition \
+            --task-definition ${{ secrets.ECS_TASK_DEFINITION_NAME }} \
+            --query 'taskDefinition' \
+            --output json)
+
+          NEW_TASK_DEF=$(echo $TASK_DEF | python3 -c "
+          import json, sys
+          td = json.load(sys.stdin)
+          td['containerDefinitions'][0]['image'] = '${{ secrets.ECR_REPO_URI }}:${{ github.sha }}'
+          for key in ['taskDefinitionArn','revision','status','requiresAttributes','compatibilities','registeredAt','registeredBy']:
+              td.pop(key, None)
+          print(json.dumps(td))
+          ")
+
+          NEW_TASK_ARN=$(aws ecs register-task-definition \
+            --cli-input-json "$NEW_TASK_DEF" \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          aws ecs update-service \
+            --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
+            --service ${{ secrets.ECS_SERVICE_NAME }} \
+            --region ap-southeast-2 \
+            --task-definition $NEW_TASK_ARN \
+            --force-new-deployment

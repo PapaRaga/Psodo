@@ -1,0 +1,5 @@
+steps to setup ollama container:
+    docker exec -it ollama-container sh
+
+then in the container: 
+    ollama pull llama3

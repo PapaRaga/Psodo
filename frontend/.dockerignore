@@ -1,0 +1,9 @@
+node_modules
+Dockerfile
+.dockerignore
+.svelte-kit
+.prettierrc
+.prettierignore
+.npmrc
+.git
+.gitignore

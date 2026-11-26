@@ -1,0 +1,68 @@
+services:
+
+  minio:
+    profiles: ["disabled"]
+
+  setup:
+    profiles: ["disabled"]
+
+  localstack:
+    image: localstack/localstack
+    container_name: localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - STORAGE_PROVIDER=${STORAGE_PROVIDER}
+      - DEBUG=1
+      - S3_REGION=${S3_REGION}
+    networks:
+      - kairos-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  aws-setup:
+    image: amazon/aws-cli
+    container_name: aws-setup
+    depends_on:
+      localstack:
+        condition: service_healthy
+    entrypoint: >
+        /bin/sh -c "
+        until aws --endpoint-url=http://localstack:4566 s3 ls; do
+            echo 'Waiting for LocalStack...';
+            sleep 2;
+        done;
+        aws --endpoint-url=http://localstack:4566 s3 mb s3://${STORAGE_BUCKET} || true;
+        exit 0;
+        "
+    # AWS CLI expects: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: ap-southeast-2
+    networks:
+      - kairos-net
+
+  backend:
+    environment:
+      MINIO_ENDPOINT: localstack:4566
+      MINIO_ACCESS_KEY: test
+      MINIO_SECRET_KEY: test
+      MINIO_SECURE: "false"
+    depends_on:
+      - localstack
+      - aws-setup
+
+
+  test:
+    environment:
+      MINIO_ENDPOINT: localstack:4566
+      MINIO_ACCESS_KEY: test
+      MINIO_SECRET_KEY: test
+      MINIO_SECURE: "false"
+    depends_on:
+      - localstack
+      - aws-setup

@@ -1,0 +1,130 @@
+services:
+
+  test:
+    profiles: ["disabled"]
+  db:
+    image: postgres:15
+    container_name: postgres-db
+    restart: always
+    environment:
+      POSTGRES_USER: mcproot
+      POSTGRES_PASSWORD: secretpassword
+      POSTGRES_DB: root
+    volumes:
+      - postgres_data:/var/lib/postgresql/psodo
+    networks:
+      - kairos-net
+
+#  minio:
+#    image: minio/minio
+#    container_name: minio
+#    env_file:
+#      - .env
+#    environment:
+#      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+#      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+#    command: server /data --console-address ":9001"
+#    ports:
+#      - "9001:9001"
+#    volumes:
+#      - minio-data:/data
+#    networks:
+#      - kairos-net
+
+#  setup:
+#    image: minio/mc
+#    container_name: minio-setup
+#    depends_on:
+#      - minio
+#    env_file:
+#      - .env
+#    entrypoint: >
+#      /bin/sh -c "
+#        sleep 5;
+#        mc alias set local http://minio:9000 $MINIO_ROOT_USER $MINIO_ROOT_PASSWORD;
+#        mc mb --ignore-existing local/data;
+#        exit 0;
+#      "
+#    networks:
+#      - kairos-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: mcp-backend
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER} #aws or s3. currently s3
+      STORAGE_BUCKET: ${STORAGE_BUCKET}
+      AWS_REGION: ${S3_REGION}
+#      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+#      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+    volumes:
+      - .:/app
+      - backend-backups:/psodo/backups         
+      - /var/run/docker.sock:/var/run/docker.sock  
+    depends_on:
+      - db
+    networks:
+      - kairos-net
+
+#  test:
+#    build:
+#      context: .
+#      dockerfile: Dockerfile.backend
+#    container_name: mcp-test
+#    env_file:
+#      - .env
+#    environment:
+#      - DATABASE_URL=${DATABASE_URL}
+#    volumes:
+#      - .:/app
+#    depends_on:
+#      - db
+#    command: >
+#      sh -c "sleep 5 && pytest -s --cov=app --cov-report=term-missing --cov-report=html --maxfail=1 -W ignore::DeprecationWarning"
+#    networks:
+#      - kairos-net
+  
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.frontend
+    container_name: frontend
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules  # prevent conflicts with host node_modules
+    command: npm run dev -- --host
+    depends_on:
+      - backend
+    networks:
+      - kairos-net
+
+  # Uncomment if you want to run ollama in a container
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama-container
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "5000:11434"
+    networks:
+      - kairos-net
+    entrypoint: ollama serve
+
+volumes:
+  postgres_data:
+  ollama_data:
+  backend-backups:
+
+networks:
+  kairos-net:
+    driver: bridge

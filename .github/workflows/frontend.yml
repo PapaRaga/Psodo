@@ -1,0 +1,75 @@
+name: CI/CD for Psodo Frontend
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./frontend
+
+    steps:
+      # Checkout
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Node setup
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: ./frontend/package-lock.json
+
+      # Install
+      - name: Install dependencies
+        run: npm ci
+
+      # Checks
+      - name: Run Svelte type check
+        run: npm run check
+
+      - name: Run ESLint
+        run: npm run lint
+
+      # Build
+      - name: Build app
+        run: npm run build
+
+      # Skip deploy on PR
+      - name: Skip deploy on PR
+        if: github.event_name == 'pull_request'
+        run: echo "Skipping deploy"
+
+      # AWS Auth
+      - name: Configure AWS credentials
+        if: github.event_name == 'push'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-southeast-2
+
+      # Upload to S3
+      - name: Deploy to S3
+        if: github.event_name == 'push'
+        run: |
+          aws s3 sync build/ s3://${{ secrets.S3_BUCKET_FRONTEND }} --delete
+
+      # Invalidate CloudFront cache
+      - name: Invalidate CloudFront
+        if: github.event_name == 'push'
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }} \
+            --paths "/*"
+            
